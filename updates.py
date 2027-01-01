@@ -1,6 +1,6 @@
 """One-time corrections and additions to the records, run when the app starts. A backup is taken first."""
 import datetime
-import calc, charges, store
+import calc, charges, store, tally
 
 IDP, KOTAK = 'IDP Education India Pvt. Ltd.', 'Kotak Mahindra Life Insurance Co. Ltd.'
 BRIGHT, SHAREKHAN, FHPL = 'Bright Nutricare Pvt. Ltd.', 'Sharekhan Ltd.', 'Family Health Plan Insurance TPA Ltd.'
@@ -12,6 +12,56 @@ def run():
     sharekhan_december_rent()
     bright_differential()
     cesc_november_due()
+    family_generator_not_in_tally()
+    icici_rent_rounded()
+    statements_for_litigation()
+
+def family_generator_not_in_tally():
+    """GEN/015 (Family Health, December 2026) was recorded as entered in Tally by hand, but it never was."""
+    if store.get('update_gen015'):
+        return
+    r = store.get('run:gen:2026-12')
+    bill = next((b for b in (r or {}).get('bills', []) if b['prefix'] == 'GEN' and b['no'] == 15), None)
+    if not bill:
+        return
+    store.backup('before-gen015')
+    bill['hand'] = False
+    store.put(**{'run:gen:2026-12': r, 'update_gen015': True})
+
+def icici_rent_rounded():
+    """ICICI's rent is billed to the whole rupee from January 2027, like the other invoices."""
+    if store.get('update_icici_round'):
+        return
+    icici = next((t['id'] for t in store.tenants() if t['name'] == 'ICICI Bank Ltd.'), None)
+    all_c = charges.all_charges()
+    mine = [c for c in all_c if c['tid'] == icici and c['kind'] == 'rent']
+    if not mine:
+        return
+    store.backup('before-icici-rounding')
+    for c in mine:
+        c['round'] = True
+    store.put(charges=all_c)
+    key = 'run:adv:2027-01'
+    r = store.get(key)
+    # a January month already opened: round that bill too, unless it has gone to the live books
+    live = [n for company, sent in store.get('sent:adv:2027-01', {}).items() if not tally.is_test(company) for n in sent]
+    if r:
+        for b in r['bills']:
+            if b['tid'] == icici and b['prefix'] == 'RNT' and not b['hand'] and charges.number(b) not in live:
+                b.update(charges.money_fields(b['items'], True))
+        store.put(**{key: r})
+    store.put(update_icici_round=True)
+
+def statements_for_litigation():
+    """Hindustan Wires and Atiar Rahman get a statement, as Nellimarla does: cases are pending with them."""
+    if store.get('update_statements'):
+        return
+    store.backup('before-statements')
+    ts = store.tenants()
+    for t in ts:
+        if t['name'] in ('Hindustan Wires Ltd.', 'Atiar Rahman', 'Nellimarla Jute Mills Co. Ltd.'):
+            t['statement_only'] = True
+    store.put(tenants=ts, update_statements=True)
 
 def cesc_november_due():
     """Due date printed on the November 2026 CESC bill, so that it is watched until marked as paid."""

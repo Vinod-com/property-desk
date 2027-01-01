@@ -14,6 +14,9 @@ ITEM_DEMAND = 'Electricity Demand Charge'
 ITEM_MAINT = 'Electricity Services & Maintenence Etc. Chrgs'  # spelt as in Tally
 SERIES = 'Electricity Supply'
 STATE = 'West Bengal'
+# "dispatch from" and place of party, as on the e-invoiced vouchers already made in this company
+DISPATCH_NAME, DISPATCH_ADDRESS = 'Rampuria Industries & Investments Ltd.', '10/2 Hungerford Street, Kolkata-700017'
+DISPATCH_PINCODE, CITY = '700017', 'KOLKATA'
 
 # Only &, <, > and " are escaped. An apostrophe goes as it is: Python's usual &#x27; is the suspected cause of
 # "Unknown Request" from TallyPrime, as every voucher narration ("Nov'26") carried it.
@@ -132,7 +135,9 @@ def invoice(t, s, ledger, date, series, ref, narration, items, total, cgst, sgst
     entries = party_entry(ledger, total, ref, 'LEDGERENTRIES.LIST')
     entries += amount_entry(CGST, cgst) + amount_entry(SGST, sgst)
     if round_off:
-        entries += amount_entry(round_ledger, round_off, '<ROUNDTYPE>Normal Rounding</ROUNDTYPE><ROUNDLIMIT> 1</ROUNDLIMIT>')
+        entries += (f'<LEDGERENTRIES.LIST><ROUNDTYPE>Normal Rounding</ROUNDTYPE><LEDGERNAME>{esc(round_ledger)}</LEDGERNAME>'
+                    f'<ROUNDLIMIT> 1</ROUNDLIMIT><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>{round_off:.2f}</AMOUNT>'
+                    f'<VATEXPAMOUNT>{round_off:.2f}</VATEXPAMOUNT></LEDGERENTRIES.LIST>')
     xml = (f'<VOUCHER VCHTYPE="Sales" ACTION="Create" OBJVIEW="Invoice Voucher View">'
            f'<ADDRESS.LIST TYPE="String">{address}</ADDRESS.LIST><BASICBUYERADDRESS.LIST TYPE="String">{buyer}</BASICBUYERADDRESS.LIST>'
            f'<DATE>{ymd}</DATE><EFFECTIVEDATE>{ymd}</EFFECTIVEDATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>'
@@ -142,6 +147,10 @@ def invoice(t, s, ledger, date, series, ref, narration, items, total, cgst, sgst
            f'<CONSIGNEEMAILINGNAME>{esc(t["name"])}</CONSIGNEEMAILINGNAME>{party}{pincode}'
            f'<STATENAME>{STATE}</STATENAME><CONSIGNEESTATENAME>{STATE}</CONSIGNEESTATENAME><PLACEOFSUPPLY>{STATE}</PLACEOFSUPPLY>'
            f'<COUNTRYOFRESIDENCE>India</COUNTRYOFRESIDENCE><CMPGSTIN>{esc(s["gstin"])}</CMPGSTIN><CMPGSTSTATE>{STATE}</CMPGSTSTATE>'
+           f'<BILLTOPLACE>{CITY}</BILLTOPLACE><SHIPTOPLACE>{CITY}</SHIPTOPLACE>'
+           f'<DISPATCHFROMNAME>{esc(DISPATCH_NAME)}</DISPATCHFROMNAME><DISPATCHFROMSTATENAME>{STATE}</DISPATCHFROMSTATENAME>'
+           f'<DISPATCHFROMPINCODE>{DISPATCH_PINCODE}</DISPATCHFROMPINCODE><DISPATCHFROMPLACE>{STATE}</DISPATCHFROMPLACE>'
+           f'<DISPATCHFROMADDRESS.LIST TYPE="String"><DISPATCHFROMADDRESS>{esc(DISPATCH_ADDRESS)}</DISPATCHFROMADDRESS></DISPATCHFROMADDRESS.LIST>'
            '<PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW><VCHENTRYMODE>Item Invoice</VCHENTRYMODE><ISINVOICE>Yes</ISINVOICE>'
            f'{items}{entries}</VOUCHER>')
     return xml

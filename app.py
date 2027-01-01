@@ -147,6 +147,25 @@ def icon(name, cls=''):
 THEME_ICONS = ('<svg viewBox="0 0 24 24" aria-hidden="true" class=moon><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg>'
                '<svg viewBox="0 0 24 24" aria-hidden="true" class=sun><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>')
 
+# remembers the pages visited, so that Back returns to the one that led here (also after a Save)
+TRAIL = ("(function(){var k='pd.trail',here=location.pathname+location.search,t=[];"
+         "try{t=JSON.parse(sessionStorage.getItem(k))||[]}catch(e){}"
+         "if(location.pathname==='/')t=[here];else if(document.title!=='Please check'){"
+         "var i=t.lastIndexOf(here);if(i>=0)t=t.slice(0,i+1);else t.push(here)}"
+         "try{sessionStorage.setItem(k,JSON.stringify(t.slice(-30)))}catch(e){}"
+         "var b=document.querySelector('.back');if(!b)return;if(location.pathname==='/')b.remove();"
+         "else b.href=(document.title==='Please check'?t[t.length-1]:t[t.length-2])||'/'})()")
+
+# tick boxes: the one in the heading ticks or clears all
+TICKS = ("<script>var all=document.getElementById('tickall'),ticks=[].slice.call(document.querySelectorAll('.tick'));"
+         "function mark(){all.checked=ticks.every(function(c){return c.checked});"
+         "ticks.forEach(function(c){var r=c.closest('tr');if(r.dataset.sheet)r.classList.toggle('noprint',!c.checked)})}"
+         "all.onchange=function(){ticks.forEach(function(c){c.checked=all.checked});mark()};"
+         "ticks.forEach(function(c){c.onchange=mark});mark();"
+         "function printTicked(d,kind){var t=ticks.filter(function(c){return c.checked}).map(function(c){return c.value});"
+         "if(!t.length){alert('Tick at least one tenant first.');return}"
+         "location.href='/print?d='+d+'&kind='+kind+'&t='+t.join(',')}</script>")
+
 def page(title, body):
     links = ''.join(f'<a href="{u}">{icon(i, "i-" + i)}{n}</a>' for u, n, i in
                     (('/', 'Dashboard', 'dash'), ('/tenants', 'Tenants', 'tenants'), ('/credits', 'Credit notes', 'credit'), ('/settings', 'Settings', 'gear')))
@@ -158,9 +177,9 @@ def page(title, body):
             '<nav><div class=brand><i>RI</i><div><b>Property Desk</b><small>Rampuria Industries &amp; Investments Ltd.</small></div></div>'
             '<div id=clock aria-label="Clock"><b>&nbsp;</b><small>&nbsp;</small></div>'
             f'{links}<button type=button onclick="theme()" title="Switch between dark and light">{THEME_ICONS}Light / Dark</button></nav>'
-            f'<main><a class="btn back" href="/">&larr; Dashboard</a>{body}</main>'
+            f'<main><a class="btn back" href="/">&larr; Back</a>{body}</main>'
             '<aside id=drawer aria-label=Details><button type=button class=x aria-label=Close>&times;</button><div></div></aside>'
-            "<script>document.querySelectorAll('nav a').forEach(function(a){if(a.pathname===location.pathname)a.className='on'});if(location.pathname==='/')document.querySelector('.back').remove()</script>")
+            "<script>document.querySelectorAll('nav a').forEach(function(a){if(a.pathname===location.pathname)a.className='on'});" + TRAIL + "</script>")
 
 # ---------- screens ----------
 CHARTS = (('CESC units', ',.0f', False), ('CESC amount (Rs.)', ',.0f', False),
@@ -1138,9 +1157,9 @@ def readings(q):
         action = (f'<form method=post action="/reopen"><input type=hidden name=d value="{d}">PIN <input type=password name=pin autocomplete=new-password> '
                   '<button>Reopen this month</button></form>') if d != '2026-11-30' else ''
     else:
-        action = (f'<h3>Approve (Vinod)</h3><form method=post action="/approve"><input type=hidden name=d value="{d}">'
-                  'PIN <input type=password name=pin autocomplete=new-password> <button>Approve and lock</button></form>'
-                  '<p>Save first. The first approval sets the PIN.</p>')
+        action = ('<h3>Approve (Vinod)</h3>PIN <input type=password name=pin autocomplete=new-password> '
+                  '<button formaction="/approve">Approve and lock</button>'
+                  '<p>Approving also saves the readings typed above. The first approval sets the PIN.</p>')
     body = (f'<h2>Readings: {month(d)} ({p["status"]})</h2><p><a class=btn href="/bills?d={d}">View bills</a> '
             f'<a class=btn href="/sheet?d={d}">Print blank reading sheet</a></p>{msgs}'
             f'<form method=post action="/save"><input type=hidden name=d value="{d}">'
@@ -1152,7 +1171,7 @@ def readings(q):
             '<table><tr><th>Floor</th><th>Tenant</th><th class=n>Previous</th><th>Present</th>'
             '<th>Extra units*</th><th class=n>Units</th><th class=n>Last month</th></tr>'
             f'{rows}</table><p>*Only if a meter was replaced: units used on the old meter.</p>'
-            + ('' if locked else '<button>Save</button>') + f'</form>{"" if locked else final_block(d, p)}{action}')
+            + (f'</form>{action}' if locked else f'<button>Save</button>{action}</form>{final_block(d, p)}'))
     return page('Readings', body)
 
 def final_block(d, p):
@@ -1162,10 +1181,13 @@ def final_block(d, p):
         f = p['rows'][i].get('final')
         if f:
             b = f['bill']
-            done += (f'<form method=post action="/unfinal"><input type=hidden name=d value="{d}"><input type=hidden name=t value="{i}">'
-                     f'<p>{esc(t["name"])}: bill no. {b["number"]:03d}, dated {day(f["date"])}. '
-                     f'<a href="/print?d={d}&kind=reimb&t={i}">Reimbursement</a> | <a href="/print?d={d}&kind=service&t={i}">GST working</a> '
-                     ' &nbsp; PIN <input type=password name=pin autocomplete=new-password> <button>Cancel this final account</button></p></form>')
+            links = (f'{esc(t["name"])}: bill no. {b["number"]:03d}, dated {day(f["date"])}. '
+                     f'<a href="/print?d={d}&kind=reimb&t={i}">Reimbursement</a> | <a href="/print?d={d}&kind=service&t={i}">GST working</a>')
+            if f.get('hand'):
+                done += f'<p>{links} <small>Already entered in Tally. Nothing more to do.</small></p>'
+            else:
+                done += (f'<form method=post action="/unfinal"><input type=hidden name=d value="{d}"><input type=hidden name=t value="{i}">'
+                         f'<p>{links} &nbsp; PIN <input type=password name=pin autocomplete=new-password> <button>Cancel this final account</button></p></form>')
         elif t['mode'] == 'bill':
             options += f'<option value="{i}">{esc(t["name"])}</option>'
     today = min(datetime.date.today().isoformat(), d)
@@ -1185,6 +1207,7 @@ def bills(q):
     d = q['d']
     p = store.period(d)
     names = {str(t['id']): t for t in p['tenants']}
+    plain = statement_only_ids()
     rows = ''
     sums = [0, 0, 0, 0, 0]
     for tid, b in p['bills'].items():
@@ -1192,25 +1215,27 @@ def bills(q):
         vals = [b['reimb'], b['taxable'], b['cgst'], b['sgst'], b['service']]
         sums = [a + v for a, v in zip(sums, vals)]
         links = []
-        if t['mode'] == 'statement':
-            links.append(f'<a href="/print?d={d}&kind=statement&t={tid}">Statement</a>')
-        elif b['reimb'] > 0:
+        if b['reimb'] > 0:
             links.append(f'<a href="/print?d={d}&kind=reimb&t={tid}">Reimbursement</a>')
-        if b['service'] > 0:
+        if tid in plain:
+            links.append(f'<a href="/print?d={d}&kind=statement&t={tid}">Statement</a>')
+        if b['service'] > 0 and tid not in plain:
             links.append(f'<a href="/print?d={d}&kind=service&t={tid}">GST working</a>')
-        send = 'Statement' if t['mode'] == 'statement' else ('Email' if t['email'] else 'Hard copy')
+        send = 'Statement' if tid in plain else ('Email' if t['email'] else 'Hard copy')
         number = f'{b["number"]:03d}' if b.get('number') else '-'
-        rows += (f'<tr><td>{number}</td><td>{esc(t["name"])}</td><td class=n>{val(b["units"])}</td>'
+        rows += (f'<tr><td><input type=checkbox class=tick value="{tid}" aria-label="Print {esc(t["name"])}"></td>'
+                 f'<td>{number}</td><td>{esc(t["name"])}</td><td class=n>{val(b["units"])}</td>'
                  + ''.join(f'<td class=n>{money(v)}</td>' for v in vals)
                  + f'<td>{send}</td><td>{" | ".join(links)}</td></tr>')
     draft = '' if p['status'] == 'approved' else '<p class=warn>Draft: these figures are not approved yet.</p>'
-    body = (f'<h2>Bills: {month(d)}</h2>{draft}<p><a class=btn href="/print?d={d}&kind=reimb">Print all reimbursement bills</a> '
-            f'<a class=btn href="/print?d={d}&kind=statement">Print statement</a>'
+    body = (f'<h2>Bills: {month(d)}</h2>{draft}<p><a class=btn href="/print?d={d}&kind=statement">Print statements</a>'
             + (f' <a class=btn href="/tally?d={d}">Send to Tally</a>' if p['status'] == 'approved' else '') + '</p>'
-            '<table><tr><th>No.</th><th>Tenant</th><th class=n>Units</th><th class=n>Reimbursement</th>'
+            f'<p><button type=button onclick="printTicked(\'{d}\',\'reimb\')">Print ticked reimbursement bills</button> '
+            f'<button type=button onclick="printTicked(\'{d}\',\'service\')">Print ticked GST working</button></p>'
+            '<table><tr><th><input type=checkbox id=tickall aria-label="Tick all"></th><th>No.</th><th>Tenant</th><th class=n>Units</th><th class=n>Reimbursement</th>'
             '<th class=n>GST taxable</th><th class=n>CGST</th><th class=n>SGST</th><th class=n>GST bill total</th>'
-            f'<th>Send by</th><th></th></tr>{rows}<tr><th></th><th>Total</th><th></th>'
-            + ''.join(f'<th class=n>{money(v)}</th>' for v in sums) + '<th></th><th></th></tr></table>')
+            f'<th>Send by</th><th></th></tr>{rows}<tr><th></th><th></th><th>Total</th><th></th>'
+            + ''.join(f'<th class=n>{money(v)}</th>' for v in sums) + '<th></th><th></th></tr></table>' + TICKS)
     return page('Bills', body)
 
 def tally_source(q):
@@ -1284,10 +1309,10 @@ def tally_result(q):
                 + (f'<div class=err><b>Not accepted:</b><ul>{bad}</ul></div>' if bad else '')
                 + f'<p><a class=btn href="/tally?{"k" if q.get("k") else "d"}={esc(q.get("k") or q.get("d"))}&c={esc(urllib.parse.quote(q.get("c", "")))}">Check again</a></p>')
 
-def head(s, title, due=None, extra=''):
+def head(s, title, due=None, extra='', word='bill'):
     pan = s['gstin'][2:12]
-    due_box = ('' if due is None else f'<div class=due>Please pay within {due} days to avoid delayed payment surcharge '
-               '@ 3/4% per week or part thereof from the date of receipt of bill</div>')
+    due_box = ('' if due is None else f'<div class=due>Please pay within {due:g} days to avoid delayed payment surcharge '
+               f'@ 3/4% per week or part thereof from the date of receipt of {word}</div>')
     return (f'<div class=hd><b>{esc(s["company"])}</b><br>{esc(s["address"])}<br>CIN: {esc(s["cin"])}<br>'
             f'PAN-{esc(pan)}</div>{extra}<h3>{title}</h3>{due_box}')
 
@@ -1335,8 +1360,8 @@ def foot(p, t, number, prefix, gstin=True):
 def addr(t):
     return '<p><b>' + esc(t['name']) + '</b><br>' + '<br>'.join(map(esc, t['address'])) + '</p>'
 
-def reimb_page(p, t, b):
-    return ('<div class=page>' + head(p['settings'], 'ELECTRICITY REIMBURSEMENT STATEMENT', t['due_reimb']) + addr(t)
+def reimb_page(p, t, b, word='bill'):
+    return ('<div class=page>' + head(p['settings'], 'ELECTRICITY REIMBURSEMENT STATEMENT', t['due_reimb'], word=word) + addr(t)
             + '<div style="clear:both"></div>' + units_block(p, t, b) + '<table class=box>' + HDR + reimb_lines(p, b)
             + f'<tr class=tot><td colspan=3>Total amount payable (rounded off)</td><td class=n>{money(b["reimb"])}</td></tr>'
             f'<tr><td colspan=4>{calc.rupees_in_words(b["reimb"])}</td></tr></table>' + foot(p, t, b['number'], 'ELR') + '</div>')
@@ -1358,6 +1383,11 @@ def service_page(p, t, b):
             '<table class=box>' + service_lines(p, t, b)
             + f'<tr class=tot><td colspan=3>Total</td><td class=n>{money(b["service"])}</td></tr></table></div>')
 
+def statement_only_ids():
+    """Tenants who get one statement and nothing worded as a bill or an invoice. Read from the present tenant
+    records, so that months approved earlier are covered too."""
+    return {str(t['id']) for t in store.tenants() if t['mode'] == 'statement' or t.get('statement_only')}
+
 def statement_page(p, t, b):
     s = p['settings']
     d = p['reading_date']
@@ -1377,37 +1407,52 @@ def statement_page(p, t, b):
             + line(f'Add: CGST @ {s["cgst"]:g}%', money(b['cgst'])) + line(f'Add: SGST @ {s["sgst"]:g}%', money(b['sgst']))
             + line('<b>(C)</b>', f'<b>{money(b["service"])}</b>')
             + f'<tr class=tot><td colspan=3>Total amount payable (rounded off) (A) + (C)</td><td class=n>{money(a + b["service"])}</td></tr>'
-            f'<tr><td colspan=4>{calc.rupees_in_words(a + b["service"])}</td></tr></table></div>')
+            f'<tr><td colspan=4>{calc.rupees_in_words(a + b["service"])}</td></tr></table>'
+            f'<table class=box><tr><td>'
+            + (f'Ref No. : {store.bill_no(p, "ELR", b["number"])} for (A)<br>' if a else '')
+            + f'Ref No. : {store.bill_no(p, "ELS", b["number"])} for (C)<br>Date : {day(d)}</td>'
+            f'<td class=sign>For {esc(s["company"].title())}<br><br><br><br>Director</td></tr></table>'
+            + (f'<p>{esc(t["footnote"])}</p>' if t['footnote'] else '') + '</div>')
 
 def printing(q):
     p = store.period(q['d'])
-    kind, only = q['kind'], q.get('t')
+    kind, only = q['kind'], set(filter(None, q.get('t', '').split(',')))
     out = ''
+    plain = statement_only_ids()
     for t in p['tenants']:
         b = p['bills'].get(str(t['id']))
-        if not b or (only and str(t['id']) != only):
+        if not b or (only and str(t['id']) not in only):
             continue
         final = p['rows'][str(t['id'])].get('final')
         shown = dict(p, reading_date=final['date']) if final else p
-        if kind == 'reimb' and t['mode'] == 'bill' and b['reimb'] > 0:
-            out += reimb_page(shown, t, b)
-        elif kind == 'service':
+        if kind == 'reimb' and b['reimb'] > 0:
+            if str(t['id']) in plain:
+                out += f'<p class="warn noprint">{esc(t["name"])}: file copy only. Send them the combined statement.</p>'
+            # the litigation parties' copy says "statement" and "Ref No." throughout
+            if str(t['id']) in plain:
+                copy = reimb_page(shown, dict(t, ref_label=True), b, 'statement')
+                out += copy.replace('<div class=page>', '<div class=page><div style="text-align:right">Without Prejudice</div>', 1)
+            else:
+                out += reimb_page(shown, t, b)
+        elif kind == 'service' and str(t['id']) not in plain:
             out += service_page(shown, t, b)
-        elif kind == 'statement' and t['mode'] == 'statement':
+        elif kind == 'statement' and str(t['id']) in plain:
             out += statement_page(shown, t, b)
-    issued = only and p['rows'].get(only, {}).get('final')
+    issued = only and all(p['rows'].get(i, {}).get('final') for i in only)
     draft = '' if p['status'] == 'approved' or issued else '<p class=err>DRAFT, NOT APPROVED. Do not send these out.</p>'
     return page('Print', '<p class=noprint><button onclick="window.print()">Print / Save as PDF</button></p>'
                 + draft + (out or '<p>Nothing to print.</p>'))
 
 def sheet(q):
     p = store.period(q['d'])
-    rows = ''.join(f'<tr><td>{esc(t["floor"])}</td><td>{esc(t["name"])}{" (vacant)" if t.get("vacant") else ""}</td><td>{esc(t["meter_no"])}</td>'
+    rows = ''.join(f'<tr data-sheet=1><td class=noprint><input type=checkbox class=tick{"" if t.get("vacant") else " checked"}></td>'
+                   f'<td>{esc(t["floor"])}</td><td>{esc(t["name"])}{" (vacant)" if t.get("vacant") else ""}</td><td>{esc(t["meter_no"])}</td>'
                    f'<td style="width:45mm;height:8mm"></td><td class=n>{val(p["rows"][str(t["id"])]["prev"])}</td></tr>'
                    for t in p['tenants'] if t['active'])
-    return page('Reading sheet', '<p class=noprint><button onclick="window.print()">Print</button></p>'
-                f'<h3>3A, Shakespeare Sarani: Electric Reading, {day(q["d"])}</h3><table style="width:100%"><tr><th>Floor</th><th>Tenant</th>'
-                f'<th>Meter No.</th><th>Present Reading</th><th class=n>Previous Reading</th></tr>{rows}</table>')
+    return page('Reading sheet', '<p class=noprint><button onclick="window.print()">Print</button> Only ticked rows are printed.</p>'
+                f'<h3>3A, Shakespeare Sarani: Electric Reading, {day(q["d"])}</h3><table style="width:100%"><tr>'
+                '<th class=noprint><input type=checkbox id=tickall aria-label="Tick all"></th><th>Floor</th><th>Tenant</th>'
+                f'<th>Meter No.</th><th>Present Reading</th><th class=n>Previous Reading</th></tr>{rows}</table>' + TICKS)
 
 # ---------- unit reconciliation ----------
 # not added to the total: Main Panel and Generator are check readings, IndusInd ATM is inside Madhushree's meter
@@ -2203,7 +2248,8 @@ NUMS = [('kva', 'Contracted load (kVA)'), ('due_reimb', 'Days to pay: reimbursem
         ('opening', 'Opening meter reading (new tenant)'), ('sort', 'Order in lists')]
 FLAGS = [('active', 'Existing tenant (untick when the tenant leaves)'), ('in_share', 'Counts in sharing of CESC charges'),
          ('print_gstin', 'Print tenant GSTIN on statement'), ('ref_label', 'Print "Ref No." instead of "Bill No."'),
-         ('meter_removed', 'Tenant has left: stop reading this meter (space let again or meter removed)')]
+         ('meter_removed', 'Tenant has left: stop reading this meter (space let again or meter removed)'),
+         ('statement_only', 'Under litigation: send one statement only, without the words bill or invoice')]
 
 def tenant_form(q):
     if q['id'] == 'new':
@@ -2292,16 +2338,23 @@ def save(f):
         store.put(**{'period:' + d: p})
         return '/readings?d=' + d
     fixed = store.from_bill(d)
+    shown = store.period(d)['rows']
     for k, label in store.CESC_FIELDS:
         p['cesc'][k] = fixed[k] if k in fixed else number(f.get('c_' + k), label)
     for t in store.tenants():
         i = str(t['id'])
         if 'p_' + i in f:
-            r = p['rows'].setdefault(i, dict(prev=t['opening'], present=None, extra=0.0, prev_units=0.0))
+            r = p['rows'].setdefault(i, dict(shown.get(i) or dict(prev=t['opening'], present=None, extra=0.0, prev_units=0.0)))
             r['present'] = number(f['p_' + i], t['name'])
             r['extra'] = number(f.get('x_' + i), t['name'], 0.0)
     store.put(**{'period:' + d: p})
     return '/readings?d=' + d
+
+def approve_month(f):
+    if any(k.startswith('p_') for k in f):
+        save(f)
+    store.approve(f['d'], f.get('pin', ''))
+    return '/bills?d=' + f['d']
 
 def final(f):
     given = {k: number(f.get(k), 'the estimate') for k in ('fppas', 'excess', 'shortfall')}
@@ -2385,7 +2438,8 @@ def run_page(q):
         if not any(b['hand'] for b in r['bills']):
             reopen = (f'<form method=post action="/run-reopen"><input type=hidden name=k value="{k}"><p>PIN <input type=password name=pin autocomplete=new-password> '
                       '<button>Reopen</button></p></form>')
-        note = '<p class=warn>These were entered in Tally by hand. They can be sent to a test company only.</p>' if any(b['hand'] for b in r['bills']) else ''
+        hand = ', '.join(charges.number(b) for b in r['bills'] if b['hand'])
+        note = f'<p class=warn>Entered in Tally by hand, so not sent again to the live books: {hand}.</p>' if hand else ''
         return page('Rent & Generator', head + f'{note}<p><a class=btn href="/tally?k={k}">Send to Tally</a></p>' + bill_rows(r) + extra + reopen)
     top = ''
     if kind == 'gen':
@@ -2523,7 +2577,7 @@ POST = {'/run-start': lambda f: '/run?k=' + charges.start(f['t']), '/run-save': 
         '/start': lambda f: '/readings?d=' + store.start_next_month(),
         '/save': save, '/tally-send': tally_send, '/cesc-edit': save_cesc, '/cesc-pay': save_payment, '/cesc-entry': save_entry, '/cesc-tally-send': cesc_tally_send, '/credit-confirm': credit_confirm, '/credit-add': credit_add, '/credit-undo': credit_undo, '/credit-remove': credit_remove, '/cesc-pick': cesc_pick, '/cesc-folder': save_cesc_folder, '/final': final,
         '/unfinal': lambda f: (store.cancel_final(f['d'], f['t'], f.get('pin', '')), '/readings?d=' + f['d'])[1],
-        '/approve': lambda f: (store.approve(f['d'], f.get('pin', '')), '/bills?d=' + f['d'])[1],
+        '/approve': approve_month,
         '/reopen': lambda f: (store.reopen(f['d'], f.get('pin', '')), '/readings?d=' + f['d'])[1],
         '/tenant': save_tenant, '/tenant-status': tenant_status, '/load': save_load, '/settings': save_settings}
 LOCK = threading.Lock()

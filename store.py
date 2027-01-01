@@ -134,6 +134,8 @@ def period(date):
             row = p['rows'].setdefault(str(t['id']), dict(prev=start, present=None, extra=0.0, prev_units=0.0))
             if str(t['id']) not in known:  # new tenant: opening reading may be corrected in the master
                 row['prev'] = t['opening']
+            elif t.get('vacant'):  # always continues from last month's reading
+                row['prev'] = start
         p['cesc'] = dict(p['cesc'], **from_bill(date))
         p['bills'] = compute(p)
     # a tenant who has left and used nothing is not listed; a bill already numbered was issued and stays
@@ -222,6 +224,9 @@ def checks(p):
     for t in p['tenants']:
         r = p['rows'][str(t['id'])]
         u = calc.units_of(r)
+        if u is None and t.get('vacant'):
+            warnings.append(f"{t['name']} (vacant premises): no reading entered, so no units are counted this month.")
+            continue
         if u is None:
             if t['mode'] != 'meter':
                 errors.append(f"{t['name']}: present reading is missing.")
@@ -297,6 +302,8 @@ def cancel_final(date, tid, pin):
     p = get('period:' + date)
     if p is None or p['status'] == 'approved':
         raise Problem('This month is locked.')
+    if (p['rows'][tid].get('final') or {}).get('hand'):
+        raise Problem('This final bill is already entered in Tally, so it cannot be cancelled here.')
     check_pin(pin)
     p['rows'][tid].pop('final', None)
     p['rows'][tid].pop('est', None)
